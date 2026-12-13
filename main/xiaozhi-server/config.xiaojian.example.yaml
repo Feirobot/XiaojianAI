@@ -1,0 +1,91 @@
+# ============================================================================
+# “小健”本地单模块部署配置样例（不含任何真实密钥）
+# ============================================================================
+# 用法：
+#   1. 复制本文件为 main/xiaozhi-server/data/.config.yaml
+#   2. 把 <...> 占位内容替换成自己的火山引擎密钥/音色（只在本地填写）
+#   3. 不要提交 data/.config.yaml，也不要把密钥贴到聊天/文档/截图里
+#
+# 说明：
+#   - 服务端会递归合并 config.yaml 与本文件，这里只写需要覆盖/补充的键。
+#   - data/.config.yaml 必须是合法的 YAML 映射；空文件会导致启动失败，
+#     最小可用内容就是一行：{}
+#   - 复用仓库现有的火山引擎适配器：DoubaoStreamASR / DoubaoLLM / DoubaoTTS。
+#   - 保持 server.websocket 为 config.yaml 的默认占位值，OTA 接口会按设备请求
+#     的来源 IP 自动生成局域网 WebSocket 地址，无需写死。
+# ============================================================================
+
+server:
+  ip: 0.0.0.0
+  port: 8000
+  http_port: 8003
+  # 局域网首轮联调先关闭认证；如需白名单再打开并填写设备 ID。
+  auth:
+    enabled: false
+
+selected_module:
+  # 语音活动检测沿用本地 SileroVAD
+  VAD: SileroVAD
+  # 火山引擎（豆包）流式语音识别
+  ASR: DoubaoStreamASR
+  # 火山方舟 OpenAI 兼容大模型接口
+  LLM: DoubaoLLM
+  # 豆包语音合成；如果已开通双向流式，可改为 HuoshanDoubleStreamTTS
+  TTS: DoubaoTTS
+  # 首轮联调关闭记忆与意图/工具调用，减少变量
+  Memory: nomem
+  Intent: nointent
+
+wakeup_words:
+  - "你好小健"
+  - "小健小健"
+
+ASR:
+  DoubaoStreamASR:
+    appid: "<火山引擎语音服务 appid>"
+    access_token: "<火山引擎语音服务 access_token>"
+    # 小时版：volc.bigasr.sauc.duration；并发版：volc.bigasr.sauc.concurrent
+    resource_id: volc.bigasr.sauc.duration
+    # 热词、替换词如需启用，先在火山引擎控制台创建，再填名称
+    # boosting_table_name: "<热词表名称>"
+    # correct_table_name: "<替换词表名称>"
+    output_dir: tmp/
+
+LLM:
+  DoubaoLLM:
+    type: openai
+    base_url: https://ark.cn-beijing.volces.com/api/v3
+    # 可填方舟模型名，或已创建的推理接入点 ID（以控制台为准）
+    model_name: "<方舟模型名或推理接入点 ID>"
+    api_key: "<方舟 API Key>"
+    temperature: 0.7
+    max_tokens: 500
+
+TTS:
+  DoubaoTTS:
+    type: doubao
+    api_url: https://openspeech.bytedance.com/api/v1/tts
+    appid: "<火山引擎语音服务 appid>"
+    access_token: "<火山引擎语音服务 access_token>"
+    # 音色 ID 以火山引擎控制台为准，例如 zh_female_wanwanxiaohe_moon_bigtts
+    voice: "<音色 ID>"
+    cluster: volcano_tts
+    output_dir: tmp/
+    speed_ratio: 1.0
+    volume_ratio: 1.0
+    pitch_ratio: 1.0
+
+# 人设：默认使用 config.yaml 中预设的“小健”；如要新增/覆盖预设，
+# 可在这里追加 persona.presets.<id>.{name,prompt}。
+persona:
+  enabled: true
+  default: xiaojian
+
+log:
+  log_level: INFO
+doubao_realtime:
+  # 豆包语音控制台的 Seeduplex 3.0。凭证仅放在私有配置中。
+  enabled: false
+  api_key: ""
+  voice: zh_female_vv_uranus_bigtts
+

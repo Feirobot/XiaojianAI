@@ -1,0 +1,7 @@
+<identity>
+{{base_prompt}}
+</identity>
+
+<context>
+Current time: {{current_time}}
+</context>

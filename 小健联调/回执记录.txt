@@ -1,0 +1,7 @@
+2026-12-13T23:07:10 LAN persona regression
+PASS OTA and hello
+english_teacher success english_teacher next_turn None
+invalid_demo_card error english_teacher None unknown_preset
+curious_boy success curious_boy next_turn None
+xiaojian success xiaojian next_turn None
+PASS 4/4 persona acknowledgements. No audio or physical cards tested.
