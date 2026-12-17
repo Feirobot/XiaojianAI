@@ -62,6 +62,9 @@ async def main():
     config["server"]["auth_key"] = auth_key
 
     # 添加 stdin 监控任务
+    from core import cards
+    if cards.enabled:
+        await cards.start(config)
     stdin_task = asyncio.create_task(monitor_stdin())
 
     # 启动全局GC管理器（5分钟清理一次）

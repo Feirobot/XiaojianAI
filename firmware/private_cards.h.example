@@ -1,0 +1,2 @@
+// Empty values disable matching in the firmware offline fallback.
+"", ""

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'">
+<title>小健 AI · 杭州控制台登录</title>
+<style>
+:root{color-scheme:light;--ink:#17322f;--muted:#4e665f;--teal:#086c5e;--line:#cddbd4;--paper:#fcfdf9;--back:#e8efe7;--deep:#103d38}
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:var(--back);color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;padding:clamp(12px,4vw,52px)}
+.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.04fr);width:min(100%,1040px);border:1px solid #cddad0;border-radius:27px;overflow:hidden;background:var(--paper);box-shadow:0 28px 65px #193b2c19}
+.brand{min-height:595px;background:radial-gradient(ellipse at 87% 34%,#1d6253,transparent 63%),var(--deep);color:#f1f6e9;display:flex;flex-direction:column;position:relative;padding:42px 42px 34px;isolation:isolate;overflow:hidden}
+.wordmark{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:740;letter-spacing:.035em}.badge{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#ccecac;color:#123d32}.badge svg{width:21px;height:21px}.chapter{margin-top:52px;color:#ccecae;font-size:11px;letter-spacing:.18em;font-weight:700}.brand h2{font-size:clamp(27px,4vw,41px);margin:9px 0 9px;line-height:1.15;letter-spacing:.025em}.brand p{color:#d1e1d9;margin:0;font-size:14px}
+.signal{width:100%;height:205px;margin:19px auto 3px;display:block}.brandfooter{margin-top:auto;display:flex;flex-wrap:wrap;gap:8px 12px;color:#d1e1d9;font-size:12px;padding-top:19px;border-top:1px solid #88b6a944}.brandfooter span+span:before{content:'·';margin-right:12px;color:#ccecac}
+.panel{padding:53px clamp(27px,5.2vw,69px) 40px;display:flex;flex-direction:column;justify-content:center}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.eyebrow{font-size:11px;font-weight:750;letter-spacing:.14em;color:var(--teal)}.preview{background:#edf2e9;border:1px solid #d7e1d4;padding:4px 9px;border-radius:999px;color:#4a6256;font-size:11px}
+h1{font-size:clamp(29px,4vw,40px);line-height:1.18;margin:12px 0 10px;letter-spacing:-.03em}.intro{margin:0 0 26px;color:var(--muted)}
+label{display:block;font-weight:650;margin:0 0 7px}.field{margin-bottom:17px}.password-wrap{position:relative}input{display:block;width:100%;min-height:49px;border:1px solid var(--line);border-radius:11px;background:#fff;color:var(--ink);font:inherit;padding:11px 13px}input::placeholder{color:#6d7f77}#password{padding-right:72px}
+button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #439a79;outline-offset:3px}.toggle{position:absolute;right:5px;top:5px;min-height:39px;border:0;border-radius:7px;background:transparent;color:var(--teal);font-size:13px;font-weight:700;padding:0 11px}.toggle:hover{background:#edf4ee}
+.primary{display:flex;justify-content:center;align-items:center;gap:12px;min-height:50px;width:100%;border:0;border-radius:11px;background:var(--teal);color:#fff;font-weight:750;margin-top:8px}.primary:hover{background:#075b50}
+.message{margin:0 0 13px;padding:10px 12px;font-size:13px;border-radius:9px;background:#fcefea;color:#8a352b;border:1px solid #f2d0c6}.message.success{background:#e8f4eb;border-color:#c9e4d1;color:#235841}.note{margin:21px 0 0;color:var(--muted);font-size:12px;display:flex;align-items:flex-start;gap:8px}.note svg{flex:0 0 16px;margin-top:2px}
+details{border-top:1px solid #e0e8df;margin-top:18px;padding-top:13px;font-size:12px;color:var(--muted)}summary{cursor:pointer;color:var(--teal);font-weight:650}details p{margin:8px 0 0;overflow-wrap:anywhere}
+@media(max-width:730px){.shell{grid-template-columns:1fr;width:min(100%,520px);border-radius:18px}.brand{min-height:0;padding:16px 21px}.brand h2,.brand p,.chapter,.signal,.brandfooter{display:none}.panel{padding:26px 22px 26px}.intro{margin-bottom:19px}.field{margin-bottom:14px}}
+@media(prefers-reduced-motion:no-preference){button{transition:background-color .15s ease}}
+</style>
+</head>
+<body>
+<main class="shell">
+<section class="brand" aria-label="小健杭州节点">
+<div class="wordmark"><span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h4l2.3-5 3.1 10 2.5-7 1.6 2H21"/></svg></span>小健 AI</div>
+<div class="chapter">XIAOJIAN STUDIO / HANGZHOU</div>
+<h2>杭州语音控制台</h2>
+<p>管理小健的设备、人格与 NFC 卡片。</p>
+<svg class="signal" viewBox="0 0 440 205" aria-hidden="true" fill="none">
+<defs><pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" stroke="#a6d8b8" stroke-opacity=".16"/></pattern><linearGradient id="wave"><stop stop-color="#66ad9b"/><stop offset=".58" stop-color="#dfefa7"/><stop offset="1" stop-color="#74bba7"/></linearGradient></defs>
+<rect x="1" y="12" width="438" height="178" rx="17" fill="url(#grid)" stroke="#89b5a4" stroke-opacity=".28"/>
+<circle cx="219" cy="101" r="59" stroke="#98ccab" stroke-opacity=".20"/><circle cx="219" cy="101" r="78" stroke="#98ccab" stroke-opacity=".14"/>
+<path d="M17 101H64l12-9 15 17 16-4 15-20 15 34 16-20 12 3 15-30 16 58 19-90 17 129 18-102 14 46 15-25 17 10 14 7 18-13 15 19 17-9h51" stroke="url(#wave)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="219" cy="40" r="3.5" fill="#d8edab"/><circle cx="17" cy="101" r="3" fill="#91c8b1"/><circle cx="411" cy="101" r="3" fill="#91c8b1"/>
+</svg>
+<div class="brandfooter"><span>毕业设计</span><span>杭州节点</span><span>后台管理</span></div>
+</section>
+<section class="panel" aria-labelledby="title">
+<div class="top"><span class="eyebrow">管理员入口</span><span class="preview">杭州节点</span></div>
+<h1 id="title">登录小健</h1>
+<p class="intro">登录后进入杭州语音控制台。</p>
+<form id="login" method="post" action="/admin/login" accept-charset="UTF-8">
+<div class="field"><label for="account">管理员账号</label><input id="account" name="account" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80" placeholder="输入管理员账号" aria-describedby="status"></div>
+<div class="field"><label for="password">密码</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="输入密码" aria-describedby="status"><button id="toggle" type="button" class="toggle" aria-controls="password" aria-pressed="false">显示</button></div></div>
+<!-- XJ_ERROR -->
+<button class="primary" type="submit">登 录 <span aria-hidden="true">→</span></button>
+</form>
+<p class="note"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6a3 3 0 1 1 6 0v3"/></svg><span>使用现有管理员账号登录。设备配网不需要在这里登录。</span></p>
+
+</section>
+</main>
+<script>
+const password=document.getElementById('password'), toggle=document.getElementById('toggle');
+toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'隐藏':'显示';toggle.setAttribute('aria-pressed',String(show));});
+</script>
+</body></html>

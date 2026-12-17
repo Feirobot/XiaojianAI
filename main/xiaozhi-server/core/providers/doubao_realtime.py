@@ -13,6 +13,7 @@ from websockets.exceptions import WebSocketException
 
 from core.handle.abortHandle import handleAbortMessage
 from core.handle.sendAudioHandle import sendAudio, send_display_message, send_tts_message
+from core.chat_history import record as record_history
 from core.utils.opus_encoder_utils import OpusEncoderUtils
 from core.utils.util import remove_punctuation_and_length
 
@@ -46,6 +47,9 @@ class DoubaoRealtime:
         self.ws = None
         self.reader = None
         self.playback_end = None
+        self.watch = None
+        self.playing = False
+        self.caption = None
         self.session_closed = asyncio.Event()
         self.instructions = None
         self.encoder = None
@@ -74,8 +78,9 @@ class DoubaoRealtime:
         name = self.conn.persona_name or "小健"
         prompt = self.conn.config.get("prompt") or "请用简洁自然的中文回答。"
         instructions = f"你当前的角色名是{name}。\n{prompt}"
+        audio=getattr(self.conn,"xj_audio",(self.config.get("voice") or DEFAULT_VOICE,0))
         if self.reader and not self.reader.done():
-            if self.instructions == instructions or self.turn_active or self.encoder:
+            if (self.instructions == instructions and self.last_audio == audio) or self.turn_active or self.encoder:
                 return True
         if time.monotonic() < self.retry_at:
             return False
@@ -94,7 +99,7 @@ class DoubaoRealtime:
                 "input": {"format": {"type": "pcm", "rate": 16000}},
                 "output": {
                     "format": {"type": "pcm_s16le", "rate": 24000},
-                    "voice": self.config.get("voice") or DEFAULT_VOICE,
+                    "voice": audio[0], "speed": audio[1],
                 },
             },
         })
@@ -103,12 +108,21 @@ class DoubaoRealtime:
             self._record_service_error(message)
             await self.close()
             return False
+        self.last_audio = audio
         self.instructions = instructions
         self.session_closed.clear()
         self.reader = asyncio.create_task(self._read(self.ws))
         return True
 
     async def send_audio(self, pcm):
+        from core import cards
+        if cards.enabled:
+            async with cards.locks.setdefault(self.conn, asyncio.Lock()):
+                return await self._send_pcm(pcm)
+        else:
+            return await self._send_pcm(pcm)
+
+    async def _send_pcm(self, pcm):
         if self.ending:
             return
         try:
@@ -157,8 +171,8 @@ class DoubaoRealtime:
         self.conn.logger.bind(tag=TAG).warning(
             f"Seeduplex 连接失败 {type(exc).__name__} {status or ''}"
         )
-        await self.close()
         await self._cancel_playback()
+        await self.close()
 
     async def _read(self, ws):
         try:
@@ -174,6 +188,8 @@ class DoubaoRealtime:
         except (*TRANSPORT_ERRORS, ValueError, binascii.Error) as exc:
             self.conn.logger.bind(tag=TAG).warning(f"Seeduplex 接收失败 {type(exc).__name__}")
         finally:
+            if self.encoder and not self.playback_end:
+                await self._cancel_playback()
             self.session_closed.set()
             self.turn_active = False
 
@@ -194,6 +210,7 @@ class DoubaoRealtime:
             if isinstance(transcript, str) and transcript:
                 self.conn.last_activity_time = time.time() * 1000
                 await send_display_message(self.conn, transcript)
+                record_history(self.conn, 'user', transcript)
                 exit_requested = is_exit_command(transcript, self.conn.cmd_exit)
                 self.conn.logger.bind(tag=TAG).info(f"实时语音识别完成，结束指令={exit_requested}")
                 if exit_requested:
@@ -204,21 +221,27 @@ class DoubaoRealtime:
             if not self.encoder:
                 self.conn.sentence_id = uuid.uuid4().hex
                 self.conn.client_abort = False
-                self.conn.client_is_speaking = True
                 self.encoder = OpusEncoderUtils(24000, 1, 60)
-                await send_tts_message(self.conn, "start")
-                if self.conn.client_listen_mode != "realtime" and not self.muted:
-                    await self._send("input_audio_mute.commit")
-                    self.muted = True
-        elif event == "response.output_text.done" and self.encoder:
+                self._arm_timeout()
+        elif event == "response.output_text.done":
             text = message.get("text")
             if isinstance(text, str) and text:
-                await send_tts_message(self.conn, "sentence_start", text)
+                record_history(self.conn, 'assistant', text)
+                if self.encoder:
+                    if self.playing:
+                        await send_tts_message(self.conn, "sentence_start", text)
+                    else:
+                        self.caption = text
         elif event == "response.output_audio.delta" and self.encoder:
             await self._play_pcm(base64.b64decode(message["delta"], validate=True))
         elif event in {"response.output_audio.done", "response.done"}:
             if self.encoder and not self.playback_end:
                 await self._play_pcm(b"", end=True)
+                if not self.playing:
+                    self._reset_output()
+                    self.turn_active = False
+                    return
+                self._arm_timeout()
                 self.playback_end = asyncio.create_task(self._finish_playback())
             self.turn_active = False
         elif event == "response.canceled":
@@ -228,7 +251,43 @@ class DoubaoRealtime:
         packets = []
         self.encoder.encode_pcm_to_opus_stream(audio, end, packets.append)
         if packets:
+            self._arm_timeout()
+            if not self.playing:
+                self.playing = True
+                self.conn.client_is_speaking = True
+                await send_tts_message(self.conn, "start")
+                if self.caption:
+                    await send_tts_message(self.conn, "sentence_start", self.caption)
             await sendAudio(self.conn, packets)
+            if self.conn.client_listen_mode != "realtime" and not self.muted:
+                await self._send("input_audio_mute.commit")
+                self.muted = True
+
+    def _reset_output(self):
+        if self.watch:
+            self.watch.cancel()
+        self.watch = self.caption = self.encoder = self.playback_end = None
+        self.playing = False
+
+    def _arm_timeout(self):
+        if self.watch:
+            self.watch.cancel()
+        self.watch = asyncio.create_task(self._guard(self.encoder))
+
+    async def _guard(self, encoder):
+        while self.encoder is encoder:
+            controller = getattr(self.conn, "audio_rate_controller", None)
+            queued = len(getattr(controller, "queue", ()))
+            await asyncio.sleep(5)
+            if self.encoder is not encoder:
+                return
+            if len(getattr(controller, "queue", ())) < queued:
+                continue
+            self.watch = None
+            self.conn.logger.bind(tag=TAG).warning("Seeduplex playback stalled, resetting")
+            self.turn_active = False
+            await self._cancel_playback()
+            return
 
     async def _finish_playback(self):
         try:
@@ -236,21 +295,21 @@ class DoubaoRealtime:
         except TRANSPORT_ERRORS:
             pass
         finally:
-            self.encoder = None
-            self.playback_end = None
+            self._reset_output()
 
     async def _cancel_playback(self):
-        had_playback = self.encoder is not None
+        had_playback = self.playing
         if self.playback_end:
             self.playback_end.cancel()
             await asyncio.gather(self.playback_end, return_exceptions=True)
-        self.encoder = None
+        self._reset_output()
         if had_playback:
             await handleAbortMessage(self.conn)
 
     async def close(self):
         if not self.ws:
             return
+        await self._cancel_playback()
         try:
             if self.reader and not self.reader.done():
                 await self._send("session.close")

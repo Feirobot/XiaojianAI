@@ -24,3 +24,7 @@ python tools/xiaojian_mock_verify.py
 ## 来源
 
 服务端基于 [xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server/tree/8f2dda0) v0.9.8，保留 [MIT 许可证](LICENSE)。本仓库收录语音服务相关代码及小健定制，不包含上游管理网站、示例音乐和实际部署数据。
+
+## 毕业设计归档
+
+[代码与验证说明](docs/graduation-archive.md) · [ESP32-S3 固件](firmware/README.md)

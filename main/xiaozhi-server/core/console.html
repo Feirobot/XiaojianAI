@@ -1,0 +1,143 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小健 · 语音控制台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#192941;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}main,header{max-width:1090px;margin:auto;padding:0 5%}header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{padding-block:24px}header b{font-size:20px}header b:before{content:"◉";color:#087c73;margin-right:9px}small,footer{color:#63728a}section{margin:30px 0 12px}h2,h3{margin:0}h2{font-size:20px}h3{font-size:18px}button,input,textarea,select{font:inherit;border-radius:10px;padding:9px 14px;border:1px solid #d6dfea;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{background:#e5efef}button.add{background:#056c62;color:white;border:0}button:disabled{opacity:.5}article,dialog{background:white;border:1px solid #e3e9ef;border-radius:17px;padding:20px}#roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:14px}#roles article{display:flex;flex-direction:column;gap:12px}#roles p{margin:0;flex:1;color:#516078;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.avatar{display:grid;place-items:center;background:#d6f3e9;color:#00695f;height:42px;width:42px;border-radius:15px;font-size:20px;font-weight:bold}article:nth-child(3n+2) .avatar{background:#ede7ff;color:#553c92}article:nth-child(3n) .avatar{background:#fcecd9;color:#a65810}.list article{margin-bottom:9px}em{font:13px system-ui;background:#ddf5ec;border-radius:7px;color:#146353;padding:5px 9px}em.wait{background:#fff0d9;color:#99510e}dialog{width:min(520px,94vw);color:inherit;max-height:92vh}dialog::backdrop{background:#0d203a70}label{display:block;margin:13px 0}input,textarea,select{display:block;margin-top:5px;width:100%}footer{margin:24px 0 50px}#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#152b40;color:white;border-radius:12px;padding:10px 20px;z-index:4}#err{color:#b1432b}#devices article{background:#162e42;color:white}#devices small{color:#bad4e2}code{font-size:14px}#devices button{background:#29465d;border-color:#486378}#devices button:hover{background:#39627e}
+</style><style>
+#history-list{display:grid;gap:10px;margin:12px 0}.history-row{padding:12px 16px;max-width:92%;margin-right:auto;background:#fff}.history-row.assistant{margin-right:0;margin-left:auto;background:#e8f6f0}.history-row p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}.history-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}#history-box[open] summary{margin-bottom:10px}#history-box summary{cursor:pointer;color:#056c62;font-weight:650}
+</style>
+
+<header><b>小健 AI　<small>语音控制台</small></b><button onclick="refresh()">刷新</button></header>
+<main><section><h2>设备</h2><small id="time"></small></section><div class="list" id="devices"></div>
+<section><h2>人格与声音</h2><button class="add" onclick="person()">＋ 创建人格</button></section><div id="roles"></div>
+<section><h2>NFC 卡片</h2><button class="add" onclick="card()">＋ 添加卡片</button></section>
+<div id="cards" class="list"></div><section><h2>唤醒词</h2></section>
+<details id="wake-box"><summary>添加和下发唤醒词</summary>
+<p><small>保留「你好小智」。填中文和对应的不带声调拼音。保存不会修改设备；下发后需手动重启一次，再实际试说确认。</small></p>
+<form id="wake-form"><label>新唤醒词 <input id="wake-label" placeholder="例如：你好小健" required maxlength="7"></label><label>拼音 <input id="wake-pinyin" placeholder="例如：ni hao xiao jian" required maxlength="48"></label><button type="submit">添加</button></form>
+<ul id="wake-words"></ul>
+<label>接收设备 <select id="wake-device"></select></label>
+<button type="button" id="wake-send">下发到设备</button> <button type="button" id="wake-restore">下发原唤醒资源</button>
+<p id="wake-status" role="status"></p>
+</details>
+<section><h2>对话历史</h2></section>
+<details id="history-box"><summary>查看已保存的对话文字</summary>
+<p><small>只显示启用后产生的文字，不保存录音。最多保留 30 天或 5,000 条，以先达到的限制为准。</small></p>
+<div class="history-actions"><button type="button" id="history-refresh">刷新历史</button><button type="button" id="history-more" hidden>加载更早</button></div>
+<p id="history-status" role="status"></p><div id="history-list" class="list"></div>
+</details>
+<footer>新卡首次刷入后会自动登记。再次刷当前人格的卡片可回到默认小健。未绑定的卡片不会改变人格。</footer></main>
+<dialog id="dlg"><form id="form"><h2 id="title"></h2><div id="fields"></div><p id="err"></p><div class="row"><button type="button" onclick="dlg.close()">取消</button><button class="add" id="save">保存</button></div></form></dialog><div hidden id="toast"></div>
+<script>
+const $=id=>document.getElementById(id),dlg=$('dlg'),form=$('form')
+let data,waiting=false,timer,epoch=0
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const date=n=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'暂无记录'
+const nameOf=k=>esc(data.roles.find(r=>r.id===k)?.name||'待绑定')
+function say(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3200)}
+async function request(body){
+ const r=await fetch('/admin/api',body?{method:'POST',headers:{'X-XJ':'1','Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})
+ if(r.status===401)throw Error('请重新登录')
+ const d=await r.json();if(!r.ok)throw Error(d.error||'操作失败');return d
+}
+async function refresh(){
+ const id=++epoch
+ try{const d=await request();if(id!==epoch)return;data=d;draw();if($('wake-box').open)wakeDevices()
+ if(waiting){let c=data.cards.find(c=>!seen.has(c.uid)||seen.get(c.uid)!==c.seen)
+ if(c){waiting=false;card(c,true)}}}catch(e){say(e.message)}
+}
+let seen
+function draw(){
+ $('time').textContent='更新于 '+new Date().toLocaleTimeString()
+ $('devices').innerHTML=data.devices.map((d,i)=>`<article class="row"><div><small>${esc(d.id)} · ${d.online?'会话在线':'无活动会话'}</small><h3>${nameOf(d.role)}</h3></div><button onclick="switcher(${i})">切换人格</button></article>`).join('')||'<article>等待设备连接杭州服务</article>'
+ $('roles').innerHTML=data.roles.map((r,i)=>`<article><div class="row"><div class="avatar">${esc(Array.from(r.name)[0])}</div><h3>${esc(r.name)}</h3>${r.id==='xiaojian'?'<em>默认</em>':''}</div><p>${esc(r.style||r.prompt)}</p><div class="row"><small>${esc(data.voices[r.voice])} · ${(1+r.speed/100).toFixed(2)}×</small><button onclick="person(data.roles[${i}])">编辑</button></div></article>`).join('')
+ $('cards').innerHTML=data.cards.map((c,i)=>`<article class="row"><div><b>${esc(c.label||'未命名卡片')}</b>　<code>${esc(c.uid)}</code><br><small>最近刷卡　${date(c.seen)}</small></div><em class="${c.role?'':'wait'}">${nameOf(c.role)}</em><button onclick="card(data.cards[${i}])">${c.role?'编辑绑定':'去绑定'}</button></article>`).join('')||'<article>尚未登记卡片</article>'
+}
+function options(list,v){return list.map(([k,n])=>`<option value="${esc(k)}" ${v===k?'selected':''}>${esc(n)}</option>`).join('')}
+function roles(v){return options(data.roles.map(r=>[r.id,r.name]),v)}
+function show(title,html,extra){
+ waiting=false;$('title').textContent=title;$('fields').innerHTML=html;$('err').textContent=''
+ form.onsubmit=async e=>{e.preventDefault();$('save').disabled=true
+ try{++epoch;data=await request({...Object.fromEntries(new FormData(form)),...extra});dlg.close();draw();say('已保存')}
+ catch(e){$('err').textContent=e.message}finally{$('save').disabled=false}}
+ if(!dlg.open)dlg.showModal()
+}
+function person(r={}){show(r.id?'编辑人格':'创建人格',`
+<label>名字<input name="name" maxlength="20" required value="${esc(r.name)}"></label>
+<label>音色<select name="voice">${options(Object.entries(data.voices),r.voice)}</select></label>
+<label>语速　<output id="rate">${(1+(r.speed||0)/100).toFixed(2)}×</output><input type="range" min="-50" max="100" name="speed" value="${r.speed||0}" oninput="$('rate').value=(1+this.value/100).toFixed(2)+'×'"></label>
+<label>说话风格<input name="style" maxlength="250" placeholder="标准普通话，轻松自然，回答简短" value="${esc(r.style)}"></label>
+<label>人格设定<textarea rows="6" name="prompt" required maxlength="3500">${esc(r.prompt)}</textarea></label><small>保存后在下一轮对话使用新设置。</small>`,{op:'role',id:r.id||''})}
+function card(c={},scanned=false){show(scanned?'已读到卡片':c.uid?'编辑卡片':'添加卡片',`
+${c.uid?'':'<button type="button" id="listen">等待读卡</button> <small>点击后在已连接的设备上刷卡，或手动填写。</small>'}
+<label>卡号 UID<input name="uid" required maxlength="30" ${c.uid?'readonly':''} value="${esc(c.uid)}"></label>
+<label>卡片名称<input name="label" maxlength="32" value="${esc(c.label)}" placeholder="例如，学习卡"></label>
+<label>绑定人格<select name="role"><option value="">暂不绑定 / 解绑</option>${roles(c.role)}</select></label>`,{op:'card',edit:!!c.uid})
+ if(!c.uid)$('listen').onclick=()=>{seen=new Map(data.cards.map(c=>[c.uid,c.seen]));waiting=true;$('listen').textContent='请刷卡…'}}
+function switcher(i){const d=data.devices[i];show('切换人格',`<label>目标人格<select name="role">${roles(d.role)}</select></label><small>在线设备立即切换，离线设备下次连接时应用。</small>`,{op:'switch',device:d.id})}
+dlg.onclose=()=>waiting=false
+let wakeBusy=false;
+function wakeDevices(){
+ const e=$('wake-device'), prev=e.value;
+ e.replaceChildren();
+ const list=(data?.devices||[]).filter(x=>x.online&&x.id!=='02:00:00:4a:49:0b');
+ if(!list.length){const opt=new Option('请先用旧唤醒词唤醒设备',''); e.add(opt);}
+ list.forEach(x=>e.add(new Option('在线设备 · '+x.id.slice(-8),x.id)));
+ if([...e.options].some(x=>x.value===prev))e.value=prev;
+}
+async function wakeAction(op,extra={}){
+ if(wakeBusy)return;
+ wakeBusy=true; const status=$('wake-status');
+ status.textContent='处理中…';
+ try{
+  const r=await request({op,...extra}), list=$('wake-words');
+  list.replaceChildren();
+  for(const x of [r.base,...r.words]){
+   const li=document.createElement('li');
+   li.append(document.createTextNode(x.label+' · '+x.pinyin+(x===r.base?'（保留）':'')));
+   if(x!==r.base){const b=document.createElement('button');b.type='button';b.textContent='移除';b.onclick=()=>wakeAction('wake_remove',{label:x.label});li.append(' ',b);}
+   list.append(li);
+  }
+  wakeDevices();
+  status.textContent=op==='wake_send'||op==='wake_restore'?'设备已确认收到下载地址。请手动重启，等资源下载完成后再试说。':
+   op==='wake_add'||op==='wake_remove'?'已保存到后台。设备仍使用原资源，直到你下发并重启。':
+   r.queued?'上次已发送下载地址，是否已生效需在设备上试说。':'尚未下发。';
+  if(op==='wake_add')$('wake-form').reset();
+ }catch(e){status.textContent=e.message;}finally{wakeBusy=false;}
+}
+$('wake-box').addEventListener('toggle',()=>{if($('wake-box').open)wakeAction('wake_get');});
+$('wake-form').addEventListener('submit',e=>{e.preventDefault();wakeAction('wake_add',{label:$('wake-label').value,pinyin:$('wake-pinyin').value});});
+function queueWake(op){
+ const device=$('wake-device').value;
+ if(!device){$('wake-status').textContent='请先用旧唤醒词唤醒设备。';return;}
+ if(confirm('下发后仍需你手动重启。重启后设备会更新唤醒资源，下载期间请保持供电。继续？'))wakeAction(op,{device});
+}
+$('wake-send').onclick=()=>queueWake('wake_send');
+$('wake-restore').onclick=()=>queueWake('wake_restore');
+
+let historyCursor=null, historyBusy=false;
+async function loadHistory(older=false){
+ if(historyBusy || !$('history-box').open)return;
+ historyBusy=true;
+ const list=$('history-list'),state=$('history-status'),more=$('history-more');
+ state.textContent='正在读取…';
+ try{
+  const d=await request({op:'history',before:older?historyCursor:null});
+  if(!older)list.replaceChildren();
+  for (const row of d.messages){
+   const item=document.createElement('article'),heading=document.createElement('small'),body=document.createElement('p');
+   item.className='history-row'+(row.speaker==='assistant'?' assistant':'');
+   heading.textContent=(row.speaker==='assistant'?'小智':'你')+' · '+date(row.time);
+   body.textContent=row.text;
+   item.append(heading,body);list.append(item);
+  }
+  historyCursor=d.next_before;
+  more.hidden=historyCursor===null;
+  state.textContent=list.childElementCount?'最新记录在上方。':'还没有对话记录。请唤醒设备说一句话。';
+ }catch(e){state.textContent='读取失败：'+e.message;}
+ finally{historyBusy=false;}
+}
+$('history-box').addEventListener('toggle',()=>{if($('history-box').open)loadHistory();});
+$('history-refresh').addEventListener('click',()=>loadHistory());
+$('history-more').addEventListener('click',()=>loadHistory(true));
+
+refresh();setInterval(()=>{if(!document.hidden&&(!dlg.open||waiting))refresh()},2500)
+</script></html>

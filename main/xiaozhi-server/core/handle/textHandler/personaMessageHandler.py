@@ -55,7 +55,12 @@ async def _send_persona_response(conn: "ConnectionHandler", payload: Dict[str, A
 async def handle_persona_message(
     conn: "ConnectionHandler", msg_json: Dict[str, Any]
 ) -> None:
+    from core import cards
     state = msg_json.get("state", "set")
+    if cards.enabled and state=="scan":
+        result=await cards.scan(conn,msg_json.get("uid"))
+        await _send_persona_response(conn,dict(state=state,dynamic=True,**result))
+        return
     preset_id = persona_utils.normalize_preset_id(msg_json.get("preset_id"))
     current_preset_id = getattr(conn, "persona_id", None)
 
@@ -127,7 +132,11 @@ async def handle_persona_message(
     # 4) 应用白名单人设：只改 system 提示词，下一轮对话生效
     resolved_id, preset = resolved
     try:
-        conn.apply_persona(resolved_id, preset)
+        if cards.enabled:
+            async with cards.locks.setdefault(conn, cards.asyncio.Lock()):
+                await cards.change(conn,resolved_id)
+        else:
+            conn.apply_persona(resolved_id, preset)
     except Exception as e:
         conn.logger.bind(tag=TAG).error(f"应用人设失败: {e}")
         await _send_persona_response(

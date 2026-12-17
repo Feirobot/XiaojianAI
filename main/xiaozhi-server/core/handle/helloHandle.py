@@ -58,6 +58,8 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
             conn.logger.bind(tag=TAG).debug("客户端启用了服务端AEC")
             conn.client_aec = True
 
+    from core import cards
+    cards.hello(conn)
     await conn.websocket.send(json.dumps(conn.welcome_msg))
 
     # The device waits for the server hello before processing MCP messages.
