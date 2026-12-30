@@ -6,8 +6,30 @@ from core.chat_history import history
 from core import wakewords
 
 enabled = os.getenv("XJ_ADMIN") == "1"
-voices = {"zh_female_vv_uranus_bigtts":"Vivi", "zh_female_xiaohe_uranus_bigtts":"小何",
-          "zh_male_m191_uranus_bigtts":"云舟", "zh_male_taocheng_uranus_bigtts":"小天"}
+voices = {
+    "zh_female_vv_uranus_bigtts": "Vivi 2.0",
+    "zh_female_xiaohe_uranus_bigtts": "小何 2.0",
+    "zh_male_m191_uranus_bigtts": "云舟 2.0",
+    "zh_male_taocheng_uranus_bigtts": "小天 2.0",
+    "zh_female_yingyujiaoxue_uranus_bigtts": "Tina老师 2.0",
+    "multi_female_yingyujiaoxue_v3_uranus_bigtts": "Tina老师 3.0",
+    "zh_male_shaonianzixin_uranus_bigtts": "少年梓辛 2.0",
+    "zh_male_kailangdidi_uranus_bigtts": "开朗弟弟 2.0",
+    "zh_male_naiqimengwa_uranus_bigtts": "奶气萌娃 2.0",
+    "zh_female_cancan_uranus_bigtts": "知性灿灿 2.0",
+    "multi_female_wenroushunv_v3_uranus_bigtts": "温柔淑女 3.0",
+    "multi_female_xiaoxue_v3_uranus_bigtts": "儿童绘本 3.0",
+    "zh_female_sophie_uranus_bigtts": "魅力苏菲 2.0",
+    "zh_female_qingxinnvsheng_uranus_bigtts": "清新女声 2.0",
+    "zh_female_wenroumama_uranus_bigtts": "温柔妈妈 2.0",
+    "zh_male_linjiananhai_uranus_bigtts": "邻家男孩 2.0",
+    "zh_female_yingtaowanzi_uranus_bigtts": "樱桃丸子 2.0",
+    "zh_male_xionger_uranus_bigtts": "熊二 2.0",
+    "multi_female_zhixingnv_v3_uranus_bigtts": "知性女声 3.0",
+    "multi_female_xinlingjitang_v3_uranus_bigtts": "心灵鸡汤 3.0",
+    "multi_female_wenrouxiaoya_v3_uranus_bigtts": "温柔小雅 3.0",
+    "multi_male_yangguangqingnian_v3_uranus_bigtts": "阳光青年 3.0",
+}
 live = weakref.WeakValueDictionary()
 locks = weakref.WeakKeyDictionary()
 db = None

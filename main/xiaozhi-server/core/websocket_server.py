@@ -79,6 +79,8 @@ class WebSocketServer:
             port,
             process_request=self._http_response,
             ping_interval=None,
+            # Bound the closing handshake if the device doesn't echo a close frame.
+            close_timeout=1,
         ):
             await asyncio.Future()
 

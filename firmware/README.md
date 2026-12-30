@@ -4,6 +4,13 @@
 差异包含 ESP-IDF 板型配置、PN532 I²C 读卡、语音提示、WebSocket 角色更新。
 刷卡 UID 用于原型角色映射，不是防伪签名。
 
+## 版本选择
+
+- xiaojian-esp32-v2.2.6.patch 是 V6 基线。xiaojian-v7.patch 和 xiaojian-v7.1.patch 是唤醒排查期间的实验版本，V7.1 对应本次同步时的本地源码。
+- 三份补丁都基于上面的同一个提交，任选一份，不能依次叠加。以下以 V6 为例。
+- [独立读卡测试](PN532_Check/PN532_Check.ino) 是 Arduino 草图。烧录它会替换当前应用，请先备份并检查引脚。
+- [三轮唤醒记录](../docs/wakeup-tests.md) 使用了单独的 MultiNet 6 中文资源。服务端 wakewords.py 中的 mn5q8_cn 与该测试资源不同，不能用实验补丁的版本号推断板上模型。
+
 ## 恢复
 
 1. 在独立上游工作副本切到上述 commit，执行 git apply /path/to/xiaojian-esp32-v2.2.6.patch。

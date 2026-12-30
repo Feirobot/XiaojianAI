@@ -205,3 +205,9 @@ sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2
 main/xiaozhi-server/data/
 **/.config.yaml
 
+
+private_cards.h
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm

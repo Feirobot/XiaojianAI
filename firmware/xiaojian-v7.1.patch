@@ -1,0 +1,651 @@
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -1003,6 +1003,7 @@ add_custom_command(
+             --output "${LANG_HEADER}"
+     DEPENDS
+         ${LANG_JSON}
++        ${LANG_SOUNDS}
+         ${PROJECT_DIR}/scripts/gen_lang.py
+     COMMENT "Generating ${LANG_DIR} language config"
+ )
+diff --git a/main/application.cc b/main/application.cc
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -1,4 +1,21 @@
+ #include "application.h"
++#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
++#include <atomic>
++extern void StartCardReader(void(*notify)(int,const char*));
++namespace {
++constexpr const char* roles[]={"xiaojian","english_teacher","curious_boy"};
++constexpr const char* selected[]={"已选小健，唤醒后同步","已选英语老师，唤醒后同步","已选好奇小男孩，唤醒后同步"};
++constexpr const char* active[]={"小健","英语老师","好奇小男孩"};
++std::string pending_uid;
++std::atomic<int> role{0};
++#ifdef CONFIG_LANGUAGE_ZH_CN
++// All prompt state is owned by the application event loop.
++int awaiting_role = -1;
++std::string_view pending_prompt;
++int64_t suppress_mic_until = 0;
++#endif
++}
++#endif
+ #include "board.h"
+ #include "display.h"
+ #include "system_info.h"
+@@ -12,6 +29,14 @@
+ 
+ #include <cstring>
+ #include <esp_log.h>
++#include <esp_timer.h>
++#if defined(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD) && defined(CONFIG_LANGUAGE_ZH_CN)
++namespace {
++using namespace Lang::Sounds;
++const std::string_view selection_audio[] = {OGG_NFC_SELECT_0, OGG_NFC_SELECT_1, OGG_NFC_SELECT_2};
++const std::string_view confirmed_audio[] = {OGG_NFC_ACTIVE_0, OGG_NFC_ACTIVE_1, OGG_NFC_ACTIVE_2};
++}
++#endif
+ #include <cJSON.h>
+ #include <driver/gpio.h>
+ #include <arpa/inet.h>
+@@ -65,6 +90,44 @@ void Application::Initialize() {
+     // Setup the display
+     auto display = board.GetDisplay();
+     display->SetupUI();
++#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
++    StartCardReader([](int card,const char* raw) {
++        Application::GetInstance().Schedule([card,uid=std::string(raw)]() {
++            auto& app=Application::GetInstance();
++            auto screen=Board::GetInstance().GetDisplay();
++            if(!app.protocol_ || !app.protocol_->IsAudioChannelOpened()){
++                pending_uid=uid;
++                screen->ShowNotification("读卡成功，正在连接");
++                if(app.GetDeviceState()==kDeviceStateIdle && app.protocol_) app.ToggleChatState();
++                return;
++            }
++            if(app.protocol_->dynamic_cards){
++                pending_prompt={};
++                screen->ShowNotification(app.protocol_->SendCard(uid)?"人设同步中":"同步失败");
++                return;
++            }
++            if(card<0){screen->ShowNotification("未绑定的卡片");return;}
++            int next=role.load()==card ? 0 : card;
++            role.store(next);
++#ifdef CONFIG_LANGUAGE_ZH_CN
++            pending_prompt = {};
++            awaiting_role = -1;
++#endif
++            if(app.protocol_ && app.protocol_->IsAudioChannelOpened()){
++                bool sent=app.protocol_->SendPersona(roles[next]);
++                screen->ShowNotification(sent?"人设同步中":"同步失败，等待重连");
++#ifdef CONFIG_LANGUAGE_ZH_CN
++                if (sent) awaiting_role = next;
++#endif
++            } else {
++                screen->ShowNotification(selected[next]);
++#ifdef CONFIG_LANGUAGE_ZH_CN
++                pending_prompt = selection_audio[next];
++#endif
++            }
++        });
++    });
++#endif
+     // Print board name/version info
+     display->SetChatMessage("system", SystemInfo::GetUserAgent().c_str());
+ 
+@@ -219,6 +282,10 @@ void Application::Run() {
+ 
+         if (bits & MAIN_EVENT_SEND_AUDIO) {
+             while (auto packet = audio_service_.PopPacketFromSendQueue()) {
++#if defined(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD) && defined(CONFIG_LANGUAGE_ZH_CN)
++                // Do not upload our own announcement as a user utterance.
++                if (esp_timer_get_time() < suppress_mic_until) continue;
++#endif
+                 if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
+                     break;
+                 }
+@@ -245,8 +312,23 @@ void Application::Run() {
+             }
+         }
+ 
++#if defined(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD) && defined(CONFIG_LANGUAGE_ZH_CN)
++        // Defer until speech ends. Rapid taps replace a queued announcement.
++        if (!pending_prompt.empty() &&
++            (GetDeviceState() == kDeviceStateIdle || GetDeviceState() == kDeviceStateListening) &&
++            audio_service_.IsPlaybackIdle()) {
++            // 60 ms Opus frames including padding, plus 180 ms acoustic tail.
++            const int frames = audio_service_.PlaySound(pending_prompt);
++            suppress_mic_until = esp_timer_get_time() + frames * 60000LL + 180000;
++            pending_prompt = {};
++        }
++#endif
+         if (bits & MAIN_EVENT_CLOCK_TICK) {
+             clock_ticks_++;
++            if (clock_ticks_ % 5 == 0 && GetDeviceState() == kDeviceStateIdle &&
++                !(xEventGroupGetBits(event_group_) & MAIN_EVENT_WAKE_WORD_DETECTED)) {
++                audio_service_.CheckIdleWake();
++            }
+             auto display = Board::GetInstance().GetDisplay();
+             display->UpdateStatusBar();
+         
+@@ -502,6 +584,21 @@ void Application::InitializeProtocol() {
+     });
+     
+     protocol_->OnAudioChannelOpened([this, codec, &board]() {
++#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
++        if(protocol_->dynamic_cards){
++            if(!pending_uid.empty() && protocol_->SendCard(pending_uid)) pending_uid.clear();
++        }else{
++            if(!pending_uid.empty()){
++                constexpr const char* legacy[]={
++#include "boards/bread-compact-wifi-lcd/private_cards.h"
++                };
++                int card=pending_uid==legacy[0]?1:pending_uid==legacy[1]?2:-1;
++                if(card>0) role.store(role.load()==card?0:card);
++                pending_uid.clear();
++            }
++            protocol_->SendPersona(roles[role.load()]);
++        }
++#endif
+         board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+         if (protocol_->server_sample_rate() != codec->output_sample_rate()) {
+             ESP_LOGW(TAG, "Server sample rate %d does not match device output sample rate %d, resampling may cause distortion",
+@@ -512,6 +609,9 @@ void Application::InitializeProtocol() {
+     protocol_->OnAudioChannelClosed([this, &board]() {
+         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+         Schedule([this]() {
++#if defined(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD) && defined(CONFIG_LANGUAGE_ZH_CN)
++            awaiting_role = -1;
++#endif
+             auto display = Board::GetInstance().GetDisplay();
+             display->SetChatMessage("system", "");
+             SetDeviceState(kDeviceStateIdle);
+@@ -521,6 +621,50 @@ void Application::InitializeProtocol() {
+     protocol_->OnIncomingJson([this, display](const cJSON* root) {
+         // Parse JSON data
+         auto type = cJSON_GetObjectItem(root, "type");
++        if (!cJSON_IsString(type)) return;
++#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
++        if (strcmp(type->valuestring, "persona") == 0) {
++            const char* status=cJSON_GetStringValue(cJSON_GetObjectItem(root,"status"));
++            const char* id=cJSON_GetStringValue(cJSON_GetObjectItem(root,"current_preset_id"));
++            auto label=cJSON_GetStringValue(cJSON_GetObjectItem(root,"name"));
++            auto code=cJSON_GetStringValue(cJSON_GetObjectItem(root,"code"));
++            if(cJSON_IsTrue(cJSON_GetObjectItem(root,"dynamic"))){
++                bool ok=status && !strcmp(status,"success") && label;
++                std::string msg=ok?label:((code && !strcmp(code,"unbound"))?"卡片待绑定":"切换失败");
++                int cue=-1;
++                if(ok && id){
++                    for(int i=0;i<3;++i){
++                        if(!strcmp(id,roles[i]) && msg==active[i]) cue=i;
++                    }
++                }
++                Schedule([display,msg,ok,cue](){
++                    display->ShowNotification(msg.c_str(),4500);
++#ifdef CONFIG_LANGUAGE_ZH_CN
++                    awaiting_role=-1;
++                    pending_prompt={};
++                    if(ok){
++                        pending_prompt=cue>=0?confirmed_audio[cue]:Lang::Sounds::OGG_POPUP;
++                        ESP_LOGI("NFC","Confirmed audio cue %d",cue);
++                    }
++#endif
++                });
++                return;
++            }
++            int idx=role.load();
++            bool ok=status && !strcmp(status,"success") && id && !strcmp(id,roles[idx]);
++            Schedule([display,idx,ok](){
++                if (role.load()!=idx) return;
++                display->ShowNotification(ok?active[idx]:"人设未确认");
++#ifdef CONFIG_LANGUAGE_ZH_CN
++                if (ok && awaiting_role == idx) {
++                    pending_prompt = confirmed_audio[idx];
++                    awaiting_role = -1;
++                }
++#endif
++            });
++            return;
++        }
++#endif
+         if (strcmp(type->valuestring, "tts") == 0) {
+             auto state = cJSON_GetObjectItem(root, "state");
+             if (strcmp(state->valuestring, "start") == 0) {
+@@ -718,6 +862,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+ 
+     if (!protocol_->IsAudioChannelOpened()) {
+         if (!protocol_->OpenAudioChannel()) {
++            if (GetDeviceState() == kDeviceStateConnecting) SetDeviceState(kDeviceStateIdle);
+             return;
+         }
+     }
+@@ -795,7 +940,8 @@ void Application::HandleWakeWordDetectedEvent() {
+             });
+             return;
+         }
+-        // Channel already opened, continue directly
++        // ContinueWakeWordInvoke requires connecting even on a reused socket.
++        SetDeviceState(kDeviceStateConnecting);
+         ContinueWakeWordInvoke(wake_word);
+     } else if (state == kDeviceStateSpeaking || state == kDeviceStateListening) {
+         AbortSpeaking(kAbortReasonWakeWordDetected);
+@@ -827,7 +973,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
+ 
+     if (!protocol_->IsAudioChannelOpened()) {
+         if (!protocol_->OpenAudioChannel()) {
+-            audio_service_.EnableWakeWordDetection(true);
++            if (GetDeviceState() == kDeviceStateConnecting) SetDeviceState(kDeviceStateIdle);
+             return;
+         }
+     }
+@@ -1031,7 +1177,8 @@ void Application::WakeWordInvoke(const std::string& wake_word) {
+             });
+             return;
+         }
+-        // Channel already opened, continue directly
++        // ContinueWakeWordInvoke requires connecting even on a reused socket.
++        SetDeviceState(kDeviceStateConnecting);
+         ContinueWakeWordInvoke(wake_word);
+     } else if (state == kDeviceStateSpeaking) {
+         Schedule([this]() {
+diff --git a/main/audio/audio_codec.h b/main/audio/audio_codec.h
+--- a/main/audio/audio_codec.h
++++ b/main/audio/audio_codec.h
+@@ -28,6 +28,8 @@ public:
+     virtual bool InputData(std::vector<int16_t>& data);
+     virtual void Start();
+ 
++    // Only the input task reads/writes this hint before reading I2S.
++    void SetWakeCapture(bool value) { wake_capture_ = value; }
+     inline bool duplex() const { return duplex_; }
+     inline bool input_reference() const { return input_reference_; }
+     inline int input_sample_rate() const { return input_sample_rate_; }
+@@ -43,6 +45,7 @@ protected:
+     i2s_chan_handle_t tx_handle_ = nullptr;
+     i2s_chan_handle_t rx_handle_ = nullptr;
+ 
++    bool wake_capture_ = false;
+     bool duplex_ = false;
+     bool input_reference_ = false;
+     bool input_enabled_ = false;
+diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
+--- a/main/audio/audio_service.cc
++++ b/main/audio/audio_service.cc
+@@ -243,6 +243,8 @@ void AudioService::AudioInputTask() {
+         }
+ 
+         /* Used for audio testing in NetworkConfiguring mode by clicking the BOOT button */
++        codec_->SetWakeCapture((bits & AS_EVENT_WAKE_WORD_RUNNING) &&
++            !(bits & (AS_EVENT_AUDIO_PROCESSOR_RUNNING | AS_EVENT_AUDIO_TESTING_RUNNING)));
+         if (bits & AS_EVENT_AUDIO_TESTING_RUNNING) {
+             if (audio_testing_queue_.size() >= AUDIO_TESTING_MAX_DURATION_MS / OPUS_FRAME_DURATION_MS) {
+                 ESP_LOGW(TAG, "Audio testing queue is full, stopping audio testing");
+@@ -546,6 +548,16 @@ std::unique_ptr<AudioStreamPacket> AudioService::PopWakeWordPacket() {
+     return nullptr;
+ }
+ 
++void AudioService::CheckIdleWake() {
++#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32P4
++    auto* mn = dynamic_cast<CustomWakeWord*>(wake_word_.get());
++    if (mn && (!IsWakeWordRunning() || !mn->CheckHealth())) {
++        ESP_LOGW(TAG, "WakeHealth rearming idle detector");
++        EnableWakeWordDetection(true);
++    }
++#endif
++}
++
+ void AudioService::EnableWakeWordDetection(bool enable) {
+     if (!wake_word_) {
+         return;
+@@ -630,7 +642,7 @@ void AudioService::SetCallbacks(AudioServiceCallbacks& callbacks) {
+     callbacks_ = callbacks;
+ }
+ 
+-void AudioService::PlaySound(const std::string_view& ogg) {
++int AudioService::PlaySound(const std::string_view& ogg) {
+     if (!codec_->output_enabled()) {
+         esp_timer_stop(audio_power_timer_);
+         esp_timer_start_periodic(audio_power_timer_, AUDIO_POWER_CHECK_INTERVAL_MS * 1000);
+@@ -641,16 +653,24 @@ void AudioService::PlaySound(const std::string_view& ogg) {
+     size_t size = ogg.size();
+ 
+     auto demuxer = std::make_unique<OggDemuxer>();
+-    demuxer->OnDemuxerFinished([this](const uint8_t* data, int sample_rate, size_t size){
++    int frames = 0;
++    demuxer->OnDemuxerFinished([this, &frames](const uint8_t* data, int sample_rate, size_t size){
+         auto packet = std::make_unique<AudioStreamPacket>();
+         packet->sample_rate = sample_rate;
+         packet->frame_duration = 60;
+         packet->payload.resize(size);
+         std::memcpy(packet->payload.data(), data, size);
+         PushPacketToDecodeQueue(std::move(packet), true);
++        ++frames;
+     });
+     demuxer->Reset();
+     demuxer->Process(buf, size);
++    return frames;
++}
++
++bool AudioService::IsPlaybackIdle() {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    return audio_decode_queue_.empty() && audio_playback_queue_.empty();
+ }
+ 
+ bool AudioService::IsIdle() {
+@@ -683,7 +703,7 @@ void AudioService::CheckAndUpdateAudioPowerState() {
+     auto now = std::chrono::steady_clock::now();
+     auto input_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_input_time_).count();
+     auto output_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_output_time_).count();
+-    if (input_elapsed > AUDIO_POWER_TIMEOUT_MS && codec_->input_enabled()) {
++    if (!IsWakeWordRunning() && input_elapsed > AUDIO_POWER_TIMEOUT_MS && codec_->input_enabled()) {
+         codec_->EnableInput(false);
+     }
+     if (output_elapsed > AUDIO_POWER_TIMEOUT_MS && codec_->output_enabled()) {
+diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
+--- a/main/audio/audio_service.h
++++ b/main/audio/audio_service.h
+@@ -115,7 +115,9 @@ public:
+     const std::string& GetLastWakeWord() const;
+     bool IsVoiceDetected() const { return voice_detected_; }
+     bool IsIdle();
++    bool IsPlaybackIdle();
+     void WaitForPlaybackQueueEmpty();
++    void CheckIdleWake();
+     bool IsWakeWordRunning() const { return xEventGroupGetBits(event_group_) & AS_EVENT_WAKE_WORD_RUNNING; }
+     bool IsAudioProcessorRunning() const { return xEventGroupGetBits(event_group_) & AS_EVENT_AUDIO_PROCESSOR_RUNNING; }
+     bool IsAfeWakeWord();
+@@ -129,7 +131,8 @@ public:
+ 
+     bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
+     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
+-    void PlaySound(const std::string_view& sound);
++    // Number of 60 ms Opus packets enqueued.
++    int PlaySound(const std::string_view& sound);
+     bool ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples);
+     void ResetDecoder();
+     void SetModelsList(srmodel_list_t* models_list);
+diff --git a/main/audio/codecs/no_audio_codec.cc b/main/audio/codecs/no_audio_codec.cc
+--- a/main/audio/codecs/no_audio_codec.cc
++++ b/main/audio/codecs/no_audio_codec.cc
+@@ -248,7 +248,8 @@ int NoAudioCodec::Read(int16_t* dest, int samples) {
+ 
+     samples = bytes_read / sizeof(int32_t);
+     for (int i = 0; i < samples; i++) {
+-        int32_t value = bit32_buffer[i] >> 12;
++        // Preserve 12 dB extra headroom for local wake detection only.
++        int32_t value = bit32_buffer[i] >> (wake_capture_ ? 14 : 12);
+         dest[i] = (value > INT16_MAX) ? INT16_MAX : (value < -INT16_MAX) ? -INT16_MAX : (int16_t)value;
+     }
+     return samples;
+diff --git a/main/audio/wake_words/custom_wake_word.cc b/main/audio/wake_words/custom_wake_word.cc
+--- a/main/audio/wake_words/custom_wake_word.cc
++++ b/main/audio/wake_words/custom_wake_word.cc
+@@ -116,13 +116,22 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list)
+     }
+ 
+     multinet_ = esp_mn_handle_from_name(mn_name_);
++    // Leave a longer continuous window for speech near a decoder timeout.
++    if (duration_ == 3000) duration_ = 10000;
++    if (threshold_ == 0.2f) threshold_ = 0.15f;
+     multinet_model_data_ = multinet_->create(mn_name_, duration_);
++    if (!multinet_model_data_) return false;
++    ESP_LOGI(TAG, "WakeHealth V7.1 model=%s window=%d threshold=%.2f", mn_name_, duration_, threshold_);
+     multinet_->set_det_threshold(multinet_model_data_, threshold_);
+-    esp_mn_commands_clear();
++    if (esp_mn_commands_clear() != ESP_OK) {
++        esp_mn_commands_alloc(multinet_, multinet_model_data_);
++    }
++    int registered = 0;
+     for (int i = 0; i < commands_.size(); i++) {
+-        esp_mn_commands_add(i + 1, commands_[i].command.c_str());
++        if (esp_mn_commands_add(i + 1, commands_[i].command.c_str()) == ESP_OK) ++registered;
+     }
+-    esp_mn_commands_update();
++    auto* failed = esp_mn_commands_update();
++    ESP_LOGI(TAG, "WakeHealth registered=%d rejected=%d", registered, failed ? failed->num : 0);
+     
+     multinet_->print_active_speech_commands(multinet_model_data_);
+     return true;
+@@ -133,7 +142,22 @@ void CustomWakeWord::OnWakeWordDetected(std::function<void(const std::string& wa
+ }
+ 
+ void CustomWakeWord::Start() {
++    std::lock_guard<std::mutex> lock(input_buffer_mutex_);
++    if (!multinet_model_data_) return;
++    input_buffer_.clear();
++    multinet_->clean(multinet_model_data_);
++    frames_ = 0;
++    peak_ = 0;
+     running_ = true;
++    ESP_LOGI(TAG, "WakeHealth V7.1 MultiNet armed");
++}
++
++bool CustomWakeWord::CheckHealth() {
++    unsigned frames = frames_.exchange(0);
++    unsigned peak = peak_.exchange(0);
++    bool active = running_.load();
++    ESP_LOGI(TAG, "WakeHealth running=%d frames=%u peak=%u", active, frames, peak);
++    return active && frames > 0;
+ }
+ 
+ void CustomWakeWord::Stop() {
+@@ -166,16 +190,25 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
+     int chunksize = multinet_->get_samp_chunksize(multinet_model_data_);
+     while (input_buffer_.size() >= chunksize) {
+         std::vector<int16_t> chunk(input_buffer_.begin(), input_buffer_.begin() + chunksize);
++        unsigned peak = 0;
++        for (int sample : chunk) {
++            unsigned amplitude = sample < 0 ? -sample : sample;
++            if (amplitude > peak) peak = amplitude;
++        }
++        if (peak > peak_.load()) peak_ = peak;
+         StoreWakeWordData(chunk);
+         
+         esp_mn_state_t mn_state = multinet_->detect(multinet_model_data_, chunk.data());
+         
++        ++frames_;
+         if (mn_state == ESP_MN_STATE_DETECTED) {
+             esp_mn_results_t *mn_result = multinet_->get_results(multinet_model_data_);
+             for (int i = 0; i < mn_result->num && running_; i++) {
+                 ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f", 
+                         mn_result->command_id[i], mn_result->string, mn_result->prob[i]);
+-                auto& command = commands_[mn_result->command_id[i] - 1];
++                const int id = mn_result->command_id[i];
++                if (id <= 0 || static_cast<size_t>(id) > commands_.size()) continue;
++                auto& command = commands_[id - 1];
+                 if (command.action == "wake") {
+                     last_detected_wake_word_ = command.text;
+                     running_ = false;
+diff --git a/main/audio/wake_words/custom_wake_word.h b/main/audio/wake_words/custom_wake_word.h
+--- a/main/audio/wake_words/custom_wake_word.h
++++ b/main/audio/wake_words/custom_wake_word.h
+@@ -26,6 +26,8 @@ public:
+     void Feed(const std::vector<int16_t>& data);
+     void OnWakeWordDetected(std::function<void(const std::string& wake_word)> callback);
+     void Start();
++    bool CheckHealth();
++    std::atomic<unsigned> frames_{0}, peak_{0};
+     void Stop();
+     size_t GetFeedSize();
+     void EncodeWakeWordData();
+diff --git a/main/boards/bread-compact-wifi-lcd/pn532.cc b/main/boards/bread-compact-wifi-lcd/pn532.cc
+new file mode 100644
+--- /dev/null
++++ b/main/boards/bread-compact-wifi-lcd/pn532.cc
+@@ -0,0 +1,138 @@
++#include "driver/gpio.h"
++#include "esp_rom_sys.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "esp_log.h"
++#include <cstring>
++#include <cstdio>
++#include <algorithm>
++
++namespace {
++constexpr const char* cards[] = {
++#include "private_cards.h"
++};
++static_assert(sizeof(cards)/sizeof(*cards)==2);
++constexpr auto SDA_PIN=GPIO_NUM_8, SCL_PIN=GPIO_NUM_9;
++void data(int level){gpio_set_level(SDA_PIN,level);esp_rom_delay_us(220);}
++void low(){gpio_set_level(SCL_PIN,0);esp_rom_delay_us(220);}
++bool high(){
++    gpio_set_level(SCL_PIN,1);
++    esp_rom_delay_us(220);
++    auto until=esp_timer_get_time()+10000;
++    while(!gpio_get_level(SCL_PIN)) if(esp_timer_get_time()>until) return false;
++    return true;
++}
++struct Transaction {
++    ~Transaction(){low();data(0);high();data(1);}
++    bool begin(){
++        data(1);
++        if(!high()||!gpio_get_level(SDA_PIN))return false;
++        data(0);low();return true;
++    }
++    bool send(uint8_t b){
++        for(int i=7;i>=0;--i){
++            data((b>>i)&1);
++            if(!high())return false;
++            low();
++        }
++        data(1);
++        if(!high())return false;
++        bool ack=!gpio_get_level(SDA_PIN);
++        low();return ack;
++    }
++    bool recv(uint8_t& b,bool last=false){
++        data(1);b=0;
++        for(int i=0;i<8;++i){
++            if(!high())return false;
++            b=(b<<1)|gpio_get_level(SDA_PIN);
++            low();
++        }
++        data(last);
++        if(!high())return false;
++        low();data(1);return true;
++    }
++};
++bool read_frame(uint8_t* r,bool ack,unsigned ms){
++    auto deadline=esp_timer_get_time()+ms*1000;
++    do{
++        vTaskDelay(pdMS_TO_TICKS(30));
++        Transaction t;
++        uint8_t status;
++        if(!t.begin()||!t.send(0x49)||!t.recv(status))continue;
++        if(status!=1){
++            if(status) ESP_LOGW("NFC","Status %02x",status);
++            continue;
++        }
++        for(int j=0;j<5;++j)if(!t.recv(r[j]))return false;
++        if(ack)return t.recv(r[5],true);
++        if(r[3]<2||r[3]>57||uint8_t(r[3]+r[4]))return false;
++        for(int j=5;j<=6+r[3];++j)if(!t.recv(r[j],j==6+r[3]))return false;
++        return true;
++    }while(esp_timer_get_time()<deadline);
++    return false;
++}
++bool command(std::initializer_list<uint8_t> args,uint8_t* r) {
++    uint8_t n=args.size()+1;
++    uint8_t tx[16]={0,0,255,n,uint8_t(-n),0xd4};
++    uint8_t sum=0xd4;
++    int i=6;
++    for(auto b:args){tx[i++]=b; sum+=b;}
++    tx[i++]=uint8_t(-sum);
++    uint8_t ack[]={0,0,255,0,255,0};
++    {
++        Transaction t;
++        if(!t.begin()||!t.send(0x48)){ESP_LOGW("NFC","No address ACK");return false;}
++        for(int j=0;j<=i;j++)if(!t.send(tx[j])){ESP_LOGW("NFC","NACK byte %d",j);return false;}
++    }
++    if(!read_frame(r,true,500)||memcmp(r,ack,6)){ESP_LOGW("NFC","ACK frame failed %02x",tx[6]);return false;}
++    if(!read_frame(r,false,1300)){ESP_LOGW("NFC","Response timeout %02x",tx[6]);return false;}
++    if(r[0]||r[1]||r[2]!=255||r[3]<2||r[3]>57||uint8_t(r[3]+r[4])||
++       r[5]!=0xd5||r[6]!=1+*args.begin()) return false;
++    sum=0;
++    for(int j=5;j<=5+r[3];++j) sum+=r[j];
++    return !sum;
++}
++void poll_cards(void* arg){
++    auto notify=reinterpret_cast<void(*)(int,const char*)>(arg);
++    gpio_config_t cfg{};
++    cfg.pin_bit_mask=(1ULL<<SDA_PIN)|(1ULL<<SCL_PIN);
++    cfg.mode=GPIO_MODE_INPUT_OUTPUT_OD;
++    cfg.pull_up_en=GPIO_PULLUP_ENABLE;
++    if(gpio_config(&cfg)!=ESP_OK){ESP_LOGE("NFC","GPIO failed");vTaskDelete(nullptr);return;}
++    data(1);high();
++    ESP_LOGI("NFC","Reader started SDA=%d SCL=%d",gpio_get_level(SDA_PIN),gpio_get_level(SCL_PIN));
++    bool ready=false;
++    char last[21]={};
++    int misses=0;
++    uint8_t r[64];
++    for(;;){
++        vTaskDelay(pdMS_TO_TICKS(ready?160:4500));
++        if(!ready){
++            ESP_LOGI("NFC","SAM init");
++            ready=
++                  command({0x14,1,20,0},r)&&command({0x32,5,255,1,2},r);
++            if(ready) ESP_LOGI("NFC","PN532 ready"); else ESP_LOGW("NFC","Setup failed");
++            continue;
++        }
++        if(!command({0x4a,1,0},r)||r[3]<3){ESP_LOGW("NFC","poll failed");ready=false;continue;}
++        if(!r[7]){
++            if(misses<2 && ++misses==2) last[0]=0;
++            continue;
++        }
++        misses=0;
++        if(r[3]<8||!r[12]||r[12]>10||r[3]<8+r[12]) continue;
++        char uid[21]={};
++        for(int j=0;j<r[12];++j) snprintf(uid+j*2,3,"%02X",r[13+j]);
++        if(!strcmp(uid,last)) continue;
++        strcpy(last,uid);
++        int card=!strcmp(uid,cards[0])?1:!strcmp(uid,cards[1])?2:-1;
++        ESP_LOGI("NFC","Card index %d",card);
++        notify(card,uid);
++    }
++}
++}
++void StartCardReader(void(*notify)(int,const char*)){
++    if(xTaskCreate(poll_cards,"pn532",4096,reinterpret_cast<void*>(notify),2,nullptr)!=pdPASS)
++        ESP_LOGE("NFC","Task creation failed");
++}
+diff --git a/main/protocols/protocol.h b/main/protocols/protocol.h
+--- a/main/protocols/protocol.h
++++ b/main/protocols/protocol.h
+@@ -72,6 +72,13 @@ public:
+     virtual void SendStartListening(ListeningMode mode);
+     virtual void SendStopListening();
+     virtual void SendAbortSpeaking(AbortReason reason);
++    bool dynamic_cards = false;
++    bool SendCard(const std::string& uid) {
++        return SendText(std::string(R"({"type":"persona","state":"scan","uid":")")+uid+R"("})");
++    }
++    bool SendPersona(const char* id) {
++        return SendText(std::string(R"({"type":"persona","state":"set","preset_id":")") + id + R"("})");
++    }
+     virtual void SendMcpMessage(const std::string& message);
+ 
+ protected:
+diff --git a/main/protocols/websocket_protocol.cc b/main/protocols/websocket_protocol.cc
+--- a/main/protocols/websocket_protocol.cc
++++ b/main/protocols/websocket_protocol.cc
+@@ -232,6 +232,7 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
+         return;
+     }
+ 
++    dynamic_cards = cJSON_IsTrue(cJSON_GetObjectItem(root,"dynamic_cards"));
+     auto session_id = cJSON_GetObjectItem(root, "session_id");
+     if (cJSON_IsString(session_id)) {
+         session_id_ = session_id->valuestring;
+diff --git a/sdkconfig.xj b/sdkconfig.xj
+new file mode 100644
+--- /dev/null
++++ b/sdkconfig.xj
+@@ -0,0 +1,4 @@
++CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD=y
++CONFIG_LCD_ST7789_240X240=y
++CONFIG_LANGUAGE_ZH_CN=y
++CONFIG_OTA_URL="https://device.example.invalid/xiaozhi/ota/"

@@ -1807,13 +1807,18 @@ class ConnectionHandler:
                             self.logger.bind(tag=TAG).info("连接超时，准备关闭")
                             # 设置停止事件，防止重复处理
                             self.stop_event.set()
-                            # 使用 try-except 包装关闭操作，确保不会因为异常而阻塞
+                            # 先断开设备，让固件退出聆听。接收循环的 finally 统一释放资源，
+                            # 避免超时任务在 close() 中取消并等待自己。
+                            self.timeout_task = None
                             try:
-                                await self.close(self.websocket)
+                                await self.websocket.close(code=1000, reason="idle timeout")
                             except Exception as close_error:
                                 self.logger.bind(tag=TAG).error(
                                     f"超时关闭连接时出错: {close_error}"
                                 )
+                                transport = getattr(self.websocket, "transport", None)
+                                if transport is not None:
+                                    transport.abort()
                         break
                 # 每10秒检查一次，避免过于频繁
                 await asyncio.sleep(10)

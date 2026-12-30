@@ -1,10 +1,16 @@
-# 小健AI
+# 小健 AI
 
-基于 ESP32-S3 与 NFC 的便携式语音交互终端。设备通过 Wi-Fi 连接 OpenWrt 上的自建 Python 服务，由服务端接入豆包实时语音模型。
+ESP32-S3 通过 Wi-Fi 和加密 WebSocket 连接杭州阿里云 ECS 上的 Docker 语音服务。服务端调用豆包实时语音 API，设备播放返回的音频。OpenWrt 用于早期局域网联调。
 
-## 开发进度
+## 代码入口
 
-已完成基础语音链路和三种人设的服务端回执验证。计划由 PN532 读取两张实体卡，分别切换到英语老师和好奇小男孩，默认角色为小健。设备固件、实体卡切换和主动结束对话的实机验收仍在计划中。
+- [设备固件与 PN532 读卡测试](firmware/README.md) · [超时后唤醒实测](docs/wakeup-tests.md)
+- [网页管理后台](main/xiaozhi-server/core/console.html) · [卡片绑定与音色](main/xiaozhi-server/core/cards.py) · [对话记录](main/xiaozhi-server/core/chat_history.py)
+- [设备连接与超时释放](main/xiaozhi-server/core/connection.py) · [豆包实时语音](main/xiaozhi-server/core/providers/doubao_realtime.py) · [登录网关](ops/hangzhou-login/)
+
+在网页里配置角色、音色和语速，绑定 NFC 卡。设备读卡后由服务端匹配角色，未绑定卡不覆盖当前角色。服务器配置提供 22 个音色选项，实际可用性取决于语音服务授权。
+
+部署时请自行配置 XJ_ADMIN_ORIGIN 和 XJ_ASSET_ORIGIN、设备认证、TLS 及语音服务凭据。仓库保留下列早期设计和测试材料，实际部署以杭州版本为准。
 
 - [开发计划与系统架构](小健-执行计划.md)
 - [本地服务配置](docs/xiaojian-server-local-setup.md)

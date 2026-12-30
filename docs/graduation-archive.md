@@ -1,6 +1,6 @@
 # 小健 AI｜毕业设计代码归档
 
-归档日期：2026-12-18（北京时间）。原 main 保持不变，临时副本的敏感值已替为配置或占位。
+归档日期：2026-12-18（北京时间）。当时的独立快照保留在 archive/graduation-2026-12，后续更新见 main，临时副本的敏感值已替为配置或占位。
 
 - main/xiaozhi-server/：Python 实时语音、设备协议、人设切换、NFC 卡片和管理控制台。
 - main/xiaozhi-server/core/chat_history.py：SQLite 文字历史；不存语音音频。
